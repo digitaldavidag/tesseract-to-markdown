@@ -477,6 +477,25 @@ fn line_overlap(line: &LayoutLine, word: &TesseractWord) -> f64 {
     overlap.max(0.0) / line.height.min(word.bbox.height).max(1.0)
 }
 
+fn is_overprinted_separator(word: &TesseractWord, line: &LayoutLine) -> bool {
+    if word.confidence >= 50.0 || !matches!(word.text.as_str(), "." | ",") {
+        return false;
+    }
+    let ocr_line = (word.block_number, word.paragraph_number, word.line_number);
+    line.words.iter().any(|other| {
+        other.confidence >= 60.0
+            && word.bbox.height <= other.bbox.height * 0.25
+            && word.bbox.left > other.bbox.left
+            && word_right(word) < word_right(other)
+            && (
+                other.block_number,
+                other.paragraph_number,
+                other.line_number,
+            ) != ocr_line
+            && looks_numeric(&other.text)
+    })
+}
+
 fn words_to_text(words: &[TesseractWord]) -> String {
     let mut result = String::new();
     for word in words {
@@ -592,11 +611,6 @@ fn build_layout_lines(
         .filter(|word| !is_obvious_graphic_artifact(word, body_height))
         .cloned()
         .collect();
-    let retained_words: Vec<TesseractWord> = structural_words
-        .iter()
-        .filter(|word| word.confidence >= min_confidence)
-        .cloned()
-        .collect();
     let mut ordered = structural_words;
     ordered.sort_by(|left, right| {
         word_center_y(left)
@@ -635,6 +649,10 @@ fn build_layout_lines(
 
         if let Some(index) = best_index {
             let line = &mut lines[index];
+            // A stray mark inside a number from another OCR line does not belong to the row.
+            if is_overprinted_separator(&word, line) {
+                continue;
+            }
             line.left = line.left.min(word.bbox.left);
             line.right = line.right.max(word_right(&word));
             line.top = line.top.min(word.bbox.top);
@@ -704,6 +722,12 @@ fn build_layout_lines(
             .total_cmp(&right.top)
             .then(left.left.total_cmp(&right.left))
     });
+    let retained_words = lines
+        .iter()
+        .flat_map(|line| &line.words)
+        .filter(|word| word.confidence >= min_confidence)
+        .cloned()
+        .collect();
     (lines, retained_words)
 }
 
@@ -1578,16 +1602,6 @@ fn render_line(line: &LayoutLine, body_height: f64) -> String {
         .or_else(|| line.text.strip_prefix("- "))
     {
         return format!("- {}", escape_inline(bullet));
-    }
-    let ordered_prefix = line.text.split_once(' ').and_then(|(prefix, content)| {
-        let number = prefix.trim_end_matches(['.', ')']);
-        (!number.is_empty()
-            && number.chars().all(|character| character.is_ascii_digit())
-            && (prefix.ends_with('.') || prefix.ends_with(')')))
-        .then_some(content)
-    });
-    if let Some(content) = ordered_prefix {
-        return format!("1. {}", escape_inline(content));
     }
     if line.cells.len() == 2 && line.cells[0].text.ends_with(':') {
         return format!(
