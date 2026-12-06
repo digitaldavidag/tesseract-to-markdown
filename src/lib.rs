@@ -1579,16 +1579,6 @@ fn render_line(line: &LayoutLine, body_height: f64) -> String {
     {
         return format!("- {}", escape_inline(bullet));
     }
-    let ordered_prefix = line.text.split_once(' ').and_then(|(prefix, content)| {
-        let number = prefix.trim_end_matches(['.', ')']);
-        (!number.is_empty()
-            && number.chars().all(|character| character.is_ascii_digit())
-            && (prefix.ends_with('.') || prefix.ends_with(')')))
-        .then_some(content)
-    });
-    if let Some(content) = ordered_prefix {
-        return format!("1. {}", escape_inline(content));
-    }
     if line.cells.len() == 2 && line.cells[0].text.ends_with(':') {
         return format!(
             "**{}** {}",
